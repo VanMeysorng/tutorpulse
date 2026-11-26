@@ -12,12 +12,15 @@ const schema = new mongoose.Schema({
   studentId: { type: String, required: true }, classId: String, setId: { type: String, required: true },
   qIndex: { type: Number, required: true }, type: { type: String, enum: ['attempt', 'clue'], required: true },
   correct: Boolean, clueNo: Number, answer: String,
+  // A reset archives attempts instead of deleting them, so the student and teacher keep the history.
+  archived: { type: Boolean, default: false }, archivedAt: Date,
 }, { timestamps: true });
 schema.index({ studentId: 1, setId: 1, qIndex: 1 });
 schema.index({ classId: 1 });
 // A student can receive each clue number only once per question (also blocks races).
-schema.index({ studentId: 1, setId: 1, qIndex: 1, clueNo: 1 }, { unique: true, partialFilterExpression: { type: 'clue' } });
+schema.index({ studentId: 1, setId: 1, qIndex: 1, clueNo: 1 }, { unique: true, partialFilterExpression: { type: 'clue', archived: false } });
 const Attempt = mongoose.model('Attempt', schema);
+const LIVE = { archived: { $ne: true } }; // only the current try counts for progress
 
 const app = createApp('practice-service');
 app.use(trustGateway);
@@ -41,13 +44,13 @@ const qAt = (set, i) => { const n = Number(i); const q = Number.isInteger(n) ? s
 const emit = (set, studentId, q, n, extra) => call(cfg.urls.analytics, '/internal/events', { method: 'POST',
   body: { classId: set.classId, setId: set.id, studentId, qIndex: n, concept: q.concept, ...extra } }).catch(e => console.error('telemetry failed:', e.message));
 async function progress(set, studentId) {
-  const rows = await Attempt.find({ setId: set.id, studentId }).sort('createdAt').lean();
+  const rows = await Attempt.find({ setId: set.id, studentId, ...LIVE }).sort('createdAt').lean();
   return set.questions.map((q, i) => {
     const r = rows.filter(x => x.qIndex === i), used = r.filter(x => x.type === 'clue').length;
     return { qIndex: i, solved: r.some(x => x.correct), attempts: r.filter(x => x.type === 'attempt').length, cluesUsed: used, clues: q.clues.slice(0, used) };
   });
 }
-const pubAttempt = a => ({ id: String(a._id), qIndex: a.qIndex, type: a.type, answer: a.answer, correct: a.correct, clueNo: a.clueNo, createdAt: a.createdAt });
+const pubAttempt = a => ({ id: String(a._id), qIndex: a.qIndex, type: a.type, answer: a.answer, correct: a.correct, clueNo: a.clueNo, archived: !!a.archived, archivedAt: a.archivedAt, createdAt: a.createdAt });
 
 app.get('/practice/sets/:setId', student, wrap(async (req, res) => {
   const s = await load(req.params.setId, req.user);
@@ -58,7 +61,7 @@ app.get('/practice/sets/:setId/progress', student, wrap(async (req, res) => {
   const s = await load(req.params.setId, req.user); const p = await progress(s, req.user.id);
   res.json({ solved: p.filter(x => x.solved).length, total: p.length, questions: p });
 }));
-// Every attempt and clue the student made on this set (newest first).
+// Every attempt and clue the student made on this set (newest first), including earlier tries before a reset.
 app.get('/practice/sets/:setId/attempts', student, wrap(async (req, res) => {
   const s = await load(req.params.setId, req.user);
   const rows = await Attempt.find({ setId: s.id, studentId: req.user.id }).sort('-createdAt').limit(500).lean();
@@ -67,11 +70,11 @@ app.get('/practice/sets/:setId/attempts', student, wrap(async (req, res) => {
 app.post('/practice/sets/:setId/questions/:qi/clue', student, wrap(async (req, res) => {
   const s = await load(req.params.setId, req.user); const [q, n] = qAt(s, req.params.qi);
   const key = { setId: s.id, studentId: req.user.id, qIndex: n };
-  if (await Attempt.exists({ ...key, correct: true })) throw httpError(409, 'Question already solved');
-  const used = await Attempt.countDocuments({ ...key, type: 'clue' });
+  if (await Attempt.exists({ ...key, ...LIVE, correct: true })) throw httpError(409, 'Question already solved');
+  const used = await Attempt.countDocuments({ ...key, ...LIVE, type: 'clue' });
   const max = Math.min(3, q.clues.length);
   if (used >= max) throw httpError(409, 'No clues left (maximum 3)');
-  try { await Attempt.create({ ...key, classId: s.classId, type: 'clue', clueNo: used + 1 }); }
+  try { await Attempt.create({ ...key, classId: s.classId, type: 'clue', clueNo: used + 1, archived: false }); }
   catch (e) { if (e.code === 11000) throw httpError(409, 'Clue already issued, retry'); throw e; }
   emit(s, req.user.id, q, n, { type: 'clue' });
   res.json({ clueNo: used + 1, clue: q.clues[used], remaining: max - used - 1 });
@@ -80,24 +83,28 @@ app.post('/practice/sets/:setId/questions/:qi/attempt', student, wrap(async (req
   const s = await load(req.params.setId, req.user); const [q, n] = qAt(s, req.params.qi);
   const { answer } = z.object({ answer: z.union([z.string(), z.number()]).transform(String) }).parse(req.body);
   const key = { setId: s.id, studentId: req.user.id, qIndex: n };
-  if (await Attempt.exists({ ...key, correct: true })) throw httpError(409, 'Question already solved');
+  if (await Attempt.exists({ ...key, ...LIVE, correct: true })) throw httpError(409, 'Question already solved');
   const a = answer.trim();
   const correct = q.type === 'num' ? a !== '' && Number.isFinite(Number(a)) && Math.abs(Number(a) - Number(q.answer)) <= 1e-6 * Math.max(1, Math.abs(Number(q.answer))) : a === q.answer;
   const doc = await Attempt.create({ ...key, classId: s.classId, type: 'attempt', correct, answer: a.slice(0, 200) });
   emit(s, req.user.id, q, n, { type: 'attempt', correct });
   res.status(201).json({ id: doc.id, correct });
 }));
-// Reset: the student wipes their attempts on one question, or on the whole set, and starts again.
-// The teacher's analytics keep the full history.
+// Reset: the student starts one question, or the whole set, again. Earlier attempts are archived,
+// not deleted, so they stay visible in the student's history and in the teacher's analytics.
 app.delete('/practice/sets/:setId/questions/:qi/attempts', student, wrap(async (req, res) => {
   const s = await load(req.params.setId, req.user); const [, n] = qAt(s, req.params.qi);
-  const r = await Attempt.deleteMany({ setId: s.id, studentId: req.user.id, qIndex: n });
-  res.json({ deleted: r.deletedCount, qIndex: n });
+  const r = await Attempt.updateMany({ setId: s.id, studentId: req.user.id, qIndex: n, ...LIVE }, { archived: true, archivedAt: new Date() });
+  res.json({ archived: r.modifiedCount, qIndex: n });
 }));
 app.delete('/practice/sets/:setId/progress', student, wrap(async (req, res) => {
   const s = await load(req.params.setId, req.user);
-  const r = await Attempt.deleteMany({ setId: s.id, studentId: req.user.id });
-  res.json({ deleted: r.deletedCount });
+  const r = await Attempt.updateMany({ setId: s.id, studentId: req.user.id, ...LIVE }, { archived: true, archivedAt: new Date() });
+  res.json({ archived: r.modifiedCount });
 }));
 finish(app);
-start(app, 'practice-service', () => Attempt.init());
+// On start: mark old records as live, then rebuild indexes (the clue index now ignores archived rows).
+start(app, 'practice-service', async () => {
+  await Attempt.updateMany({ archived: { $exists: false } }, { $set: { archived: false } });
+  try { await Attempt.syncIndexes(); } catch (e) { console.error('index sync failed:', e.message); await Attempt.init(); }
+});

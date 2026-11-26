@@ -1,4 +1,6 @@
 const os = require('os');
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
 const helmet = require('helmet');
 const morgan = require('morgan');
@@ -12,6 +14,17 @@ exports.createApp = (name, { json = true, db = true } = {}) => {
   app.set('trust proxy', 'loopback, linklocal, uniquelocal');
   app.use(helmet());
   app.use(morgan(`[${name}] :method :url :status :response-time ms`));
+  // Kubernetes: when LOG_DIR is set (a shared Kubernetes volume), every pod also appends its
+  // access log to <LOG_DIR>/<service>.log, so other containers (sidecar, log-viewer) can read it.
+  if (process.env.LOG_DIR) {
+    try {
+      fs.mkdirSync(process.env.LOG_DIR, { recursive: true });
+      const file = fs.createWriteStream(path.join(process.env.LOG_DIR, `${name}.log`), { flags: 'a' });
+      file.on('error', e => console.warn(`log file disabled: ${e.message}`));
+      const pod = process.env.POD_NAME || os.hostname();
+      app.use(morgan(`:date[iso] ${pod} [${name}] :method :url :status :response-time ms`, { stream: file }));
+    } catch (e) { console.warn(`log file disabled: ${e.message}`); }
+  }
   if (json) app.use(express.json({ limit: '1mb' }));
   app.use((req, res, next) => { res.set('X-Served-By', process.env.INSTANCE_ID || os.hostname()); next(); });
   app.get('/health', (req, res) => {

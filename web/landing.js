@@ -17,7 +17,7 @@ const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.targ
 const obs=()=>document.querySelectorAll('.rv').forEach(e=>io.observe(e));obs();
 document.querySelectorAll('.tilt').forEach(c=>{c.onmousemove=e=>{const r=c.getBoundingClientRect(),x=(e.clientX-r.left)/r.width-.5,y=(e.clientY-r.top)/r.height-.5;c.style.transform=`perspective(700px) rotateY(${x*14}deg) rotateX(${-y*14}deg) translateY(-4px)`};c.onmouseleave=()=>c.style.transform=''});
 const topBtn=$('#top');if(topBtn)topBtn.onclick=()=>scrollTo({top:0,behavior:'smooth'});
-const LC=['Rule: D = b² − 4ac. Know it cold.','Strategy: read off a, b and c with their signs before touching anything.','Setup: a = 2, b = 3, c = −2, so compute 3² − 4(2)(−2).'];
+const LC=['Recall the rule: the discriminant is D = b² − 4ac.','Strategy: identify a, b and c, including their signs, before substituting.','First step: a = 2, b = 3 and c = −2, so D = 3² − 4(2)(−2).'];
 function lad(i){document.querySelectorAll('#lad button').forEach(b=>b.classList.toggle('on',+b.dataset.i===i));const ldt=$('#ldt');if(ldt)ldt.textContent=LC[i]}
 window.initLad = function() {
   document.querySelectorAll('#lad button').forEach(b=>{

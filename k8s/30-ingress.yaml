@@ -1,0 +1,33 @@
+# Fanout Ingress for tutorpulsekh.com: one host, several paths, each sent to a different Service.
+#   tutorpulsekh.com/api/*   -> gateway:3000   (all API traffic; the gateway routes to the microservices)
+#   tutorpulsekh.com/health  -> gateway:3000
+#   tutorpulsekh.com/logs/   -> log-viewer:80  (shared-volume log files)
+#   tutorpulsekh.com/        -> web:80         (front end)
+# No microservice (registration, login, classes, ...) has an Ingress rule, so clients cannot reach them directly.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tutorpulse-fanout
+  namespace: tutorpulse
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "2m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"   # AI generation can take over a minute
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "120"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: tutorpulsekh.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend: { service: { name: gateway, port: { number: 3000 } } }
+          - path: /health
+            pathType: Exact
+            backend: { service: { name: gateway, port: { number: 3000 } } }
+          - path: /logs
+            pathType: Prefix
+            backend: { service: { name: log-viewer, port: { number: 80 } } }
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: web, port: { number: 80 } } }

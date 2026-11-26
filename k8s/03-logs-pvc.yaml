@@ -1,0 +1,15 @@
+# Shared Kubernetes Volume for log files.
+# Every microservice pod mounts it at /var/log/tutorpulse and appends <service>.log.
+# The gateway's log-tailer sidecar and the log-viewer pod read the same files.
+# Minikube has one node, so ReadWriteOnce lets all pods on that node share the volume.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tutorpulse-logs
+  namespace: tutorpulse
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 1Gi

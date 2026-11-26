@@ -1,0 +1,63 @@
+# Log viewer: a separate pod that mounts the SAME logs volume (read-only) and lists the files
+# written by all microservice pods at http://tutorpulsekh.com/logs/
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: log-viewer-conf
+  namespace: tutorpulse
+data:
+  default.conf: |
+    server {
+      listen 80;
+      server_tokens off;
+      location /logs/ {
+        alias /var/log/tutorpulse/;
+        autoindex on;
+        autoindex_exact_size off;
+        autoindex_localtime on;
+        default_type text/plain;
+        add_header Cache-Control "no-store" always;
+      }
+      location = /logs { return 301 /logs/; }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: log-viewer
+  namespace: tutorpulse
+  labels: { app: log-viewer, tier: ops }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: log-viewer }
+  template:
+    metadata:
+      labels: { app: log-viewer, tier: ops }
+    spec:
+      containers:
+        - name: log-viewer
+          image: nginx:1.27-alpine
+          ports: [{ containerPort: 80, name: http }]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 100m, memory: 64Mi }
+          volumeMounts:
+            - { name: logs, mountPath: /var/log/tutorpulse, readOnly: true }
+            - { name: conf, mountPath: /etc/nginx/conf.d }
+      volumes:
+        - name: logs
+          persistentVolumeClaim: { claimName: tutorpulse-logs }
+        - name: conf
+          configMap: { name: log-viewer-conf }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: log-viewer
+  namespace: tutorpulse
+spec:
+  type: ClusterIP
+  selector: { app: log-viewer }
+  ports:
+    - { name: http, port: 80, targetPort: http }

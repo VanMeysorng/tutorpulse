@@ -96,32 +96,38 @@ app.get('/analytics/classes/:classId/export.csv', T, guard, wrap(async (req, res
   res.type('text/csv').attachment(`class-${req.params.classId}.csv`)
     .send(['student,set,question,concept,type,correct,time', ...rows.map(r => [n[r.studentId] || r.studentId, r.setId, 'Q' + (r.qIndex + 1), r.concept, r.type, r.correct ?? '', r.createdAt.toISOString()].map(esc).join(','))].join('\n'));
 }));
+// Ranking: every question is worth 10 points. Each hint costs 2 and each wrong try costs 1,
+// but a question that is eventually solved always earns at least 2 points. Unsolved questions earn 0.
+const Q_POINTS = 10, HINT_COST = 2, WRONG_COST = 1, MIN_SOLVED = 2;
 app.get('/analytics/classes/:classId/ranking', guard, wrap(async (req, res) => {
-  const rows = await Event.aggregate([
+  const perQuestion = await Event.aggregate([
     { $match: match(req) },
     { $group: {
-      _id: '$studentId',
-      attempts: { $sum: A },
-      wrong: { $sum: W },
-      clues: { $sum: C },
-      solved: { $addToSet: { $cond: [{ $eq: ['$correct', true] }, { s: '$setId', q: '$qIndex' }, null] } }
+      _id: { s: '$studentId', set: '$setId', q: '$qIndex' },
+      attempts: { $sum: A }, wrong: { $sum: W }, clues: { $sum: C },
+      solved: { $max: { $cond: [{ $eq: ['$correct', true] }, 1, 0] } }
     } }
   ]);
-  const n = await names(rows.map(r => r._id));
-  const mapped = rows.map(r => {
-    const solvedCount = r.solved.filter(x => x !== null).length;
-    const accuracy = r.attempts ? Math.round(((r.attempts - r.wrong) / r.attempts) * 100) : 0;
-    const score = (solvedCount * 100) + accuracy - (r.clues * 5);
-    return {
-      studentId: r._id,
-      name: n[r._id] || 'Student ' + String(r._id).slice(-4),
-      solved: solvedCount,
-      attempts: r.attempts,
-      accuracy,
-      clues: r.clues,
-      score: Math.max(0, score)
-    };
-  });
+  const byStudent = new Map();
+  for (const r of perQuestion) {
+    const id = r._id.s;
+    const t = byStudent.get(id) || { solved: 0, tried: 0, attempts: 0, wrong: 0, clues: 0, score: 0 };
+    if (r.attempts || r.clues) t.tried += 1;
+    t.attempts += r.attempts; t.wrong += r.wrong; t.clues += r.clues;
+    if (r.solved) { t.solved += 1; t.score += Math.max(MIN_SOLVED, Q_POINTS - HINT_COST * r.clues - WRONG_COST * r.wrong); }
+    byStudent.set(id, t);
+  }
+  const n = await names([...byStudent.keys()]);
+  const mapped = [...byStudent.entries()].map(([id, t]) => ({
+    studentId: id,
+    name: n[id] || 'Student ' + String(id).slice(-4),
+    solved: t.solved,
+    tried: t.tried,
+    attempts: t.attempts,
+    accuracy: t.attempts ? Math.round(((t.attempts - t.wrong) / t.attempts) * 100) : 0,
+    clues: t.clues,
+    score: t.score
+  }));
   mapped.sort((a, b) => b.score - a.score || b.solved - a.solved || b.accuracy - a.accuracy);
   mapped.forEach((item, idx) => { item.rank = idx + 1; });
   res.json(mapped);

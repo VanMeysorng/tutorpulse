@@ -3,3 +3,10 @@ node_modules/
 .DS_Store
 *.log
 .vscode/
+k8s/02-secret.yaml
+
+# local backups, Office lock files and screenshot trigger folders
+*.bak
+*.bak2
+~$*
+k8s/.shots*/

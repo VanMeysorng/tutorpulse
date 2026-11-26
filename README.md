@@ -141,3 +141,7 @@ scripts/      Postman collection and EC2 setup script
 tests/        automated test suites
 web/          optional demo UI (not part of the backend)
 ```
+
+## Kubernetes deployment (final project)
+
+The `k8s/` folder deploys the same services on Kubernetes (Minikube) with YAML only: 2 gateway replicas behind a Service, six ClusterIP microservices, a fanout Ingress for **tutorpulsekh.com** (`/api` and `/health` → gateway, `/logs` → log viewer, `/` → web), a shared log volume (PVC) read by a sidecar and a log-viewer pod, and **MongoDB Atlas** as the cloud database. Step-by-step guide: [`k8s/README.md`](k8s/README.md).

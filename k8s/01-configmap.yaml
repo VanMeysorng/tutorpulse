@@ -1,0 +1,20 @@
+# Non-secret settings shared by every microservice (injected with envFrom).
+# Service URLs use Kubernetes DNS: <service-name>.<namespace>.svc.cluster.local
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tutorpulse-config
+  namespace: tutorpulse
+data:
+  NODE_ENV: "production"
+  JWT_EXPIRES: "1h"
+  ADMIN_EMAIL: "admin@tutorpulse.dev"
+  CORS_ORIGIN: ""
+  GROQ_MODEL: "openai/gpt-oss-120b"
+  LOG_DIR: "/var/log/tutorpulse"          # shared Kubernetes volume (see 03-logs-pvc.yaml)
+  REGISTRATION_URL: "http://registration.tutorpulse.svc.cluster.local:3001"
+  LOGIN_URL: "http://login.tutorpulse.svc.cluster.local:3002"
+  CLASSES_URL: "http://classes.tutorpulse.svc.cluster.local:3003"
+  CONTENT_URL: "http://content.tutorpulse.svc.cluster.local:3004"
+  PRACTICE_URL: "http://practice.tutorpulse.svc.cluster.local:3005"
+  ANALYTICS_URL: "http://analytics.tutorpulse.svc.cluster.local:3006"

@@ -1,0 +1,76 @@
+# API Gateway: the ONLY backend entry point. 2 replicas; the Service load-balances across them.
+# Each pod has 2 containers sharing the logs volume:
+#   gateway     -> writes /var/log/tutorpulse/api-gateway.log
+#   log-tailer  -> sidecar that reads the same file (kubectl logs <pod> -c log-tailer)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: tutorpulse
+  labels: { app: gateway, tier: edge }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: gateway }
+  template:
+    metadata:
+      labels: { app: gateway, tier: edge }
+    spec:
+      securityContext: { runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000 }
+      initContainers:
+        - name: prepare-logs
+          image: busybox:1.36
+          command: ["sh", "-c", "mkdir -p /logs && chmod 0777 /logs"]
+          securityContext: { runAsUser: 0 }
+          volumeMounts: [{ name: logs, mountPath: /logs }]
+      containers:
+        - name: gateway
+          image: tutorpulse/node-service:1.0
+          imagePullPolicy: Never
+          ports: [{ containerPort: 3000, name: http }]
+          envFrom:
+            - configMapRef: { name: tutorpulse-config }
+            - secretRef: { name: tutorpulse-secrets }
+          env:
+            - { name: SERVICE, value: "gateway" }
+            - { name: PORT, value: "3000" }
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: INSTANCE_ID          # shown in the X-Served-By / X-Gateway response headers
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          volumeMounts:
+            - { name: logs, mountPath: /var/log/tutorpulse }
+        - name: log-tailer             # sidecar: second container reading the shared volume
+          image: busybox:1.36
+          command: ["sh", "-c", "tail -n 20 -F /var/log/tutorpulse/api-gateway.log"]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 50m, memory: 32Mi }
+          volumeMounts:
+            - { name: logs, mountPath: /var/log/tutorpulse, readOnly: true }
+      volumes:
+        - name: logs
+          persistentVolumeClaim: { claimName: tutorpulse-logs }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: tutorpulse
+  labels: { app: gateway }
+spec:
+  type: ClusterIP
+  selector: { app: gateway }
+  ports:
+    - { name: http, port: 3000, targetPort: http }

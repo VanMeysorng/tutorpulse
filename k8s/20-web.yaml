@@ -1,0 +1,48 @@
+# Web front end (static files in Nginx). It calls /api, which the Ingress sends to the gateway.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: tutorpulse
+  labels: { app: web, tier: frontend }
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }   # keep the old pod serving until the new one is ready
+  selector:
+    matchLabels: { app: web }
+  template:
+    metadata:
+      labels: { app: web, tier: frontend }
+    spec:
+      containers:
+        - name: web
+          image: tutorpulse/web:1.0
+          imagePullPolicy: Never
+          ports: [{ containerPort: 80, name: http }]
+          readinessProbe:              # tolerant check so a busy node can't block updates
+            tcpSocket: { port: http }
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            tcpSocket: { port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 64Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: tutorpulse
+spec:
+  type: ClusterIP
+  selector: { app: web }
+  ports:
+    - { name: http, port: 80, targetPort: http }

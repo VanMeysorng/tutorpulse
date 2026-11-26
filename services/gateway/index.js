@@ -69,8 +69,9 @@ app.use((req, res, next) => {
 });
 
 // Forward each /api path to the right microservice (URLs are the private EC2 IPs from .env)
-const P = (target, test, rewrite) => createProxyMiddleware({
-  target, changeOrigin: true, proxyTimeout: 10000, timeout: 10000,
+// AI generation in the content service can take up to ~100 s, so that route gets a longer timeout.
+const P = (target, test, rewrite, ms = 10000) => createProxyMiddleware({
+  target, changeOrigin: true, proxyTimeout: ms, timeout: ms,
   pathFilter: p => test.test(p), pathRewrite: p => p.replace(...rewrite),
   on: { error: (err, req, res) => res.status(502).json({ error: 'Upstream service unavailable' }) },
 });
@@ -79,7 +80,7 @@ app.use(P(cfg.urls.registration, /^\/api\/admin\/users/, [/^\/api\/admin/, '']))
 app.use(P(cfg.urls.registration, /^\/api\/users\/me$/, [/^\/api/, '']));
 app.use(P(cfg.urls.login, /^\/api\/auth\/(login|me|history(\/[\w.-]+)?)$/, [/^\/api\/auth/, '']));
 app.use(P(cfg.urls.classes, /^\/api\/classes/, [/^\/api/, '']));
-app.use(P(cfg.urls.content, /^\/api\/content/, [/^\/api/, '']));
+app.use(P(cfg.urls.content, /^\/api\/content/, [/^\/api/, ''], 110000));
 app.use(P(cfg.urls.practice, /^\/api\/practice/, [/^\/api/, '']));
 app.use(P(cfg.urls.analytics, /^\/api\/analytics/, [/^\/api/, '']));
 finish(app);
