@@ -10,3 +10,5 @@ k8s/02-secret.yaml
 *.bak2
 ~$*
 k8s/.shots*/
+TutorPulse_Final_Project_Report.*
+TutorPulse_Final_Project_Report.*
